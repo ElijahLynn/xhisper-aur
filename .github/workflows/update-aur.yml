@@ -1,0 +1,48 @@
+name: Update AUR
+
+on:
+  schedule:
+    - cron: '0 6 * * *'   # daily at 06:00 UTC
+  workflow_dispatch:        # allow manual trigger
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout packaging repo
+        uses: actions/checkout@v4
+
+      - name: Check for new upstream commits
+        id: check
+        run: |
+          LATEST=$(curl -s https://api.github.com/repos/imaginalnika/xhisper/commits/main \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['sha'][:7])")
+          COUNT=$(curl -s "https://api.github.com/repos/imaginalnika/xhisper/commits?per_page=1&sha=main" \
+            -I | grep -i x-total | grep -oP '\d+' || echo "0")
+          NEW_VER="r${COUNT}.${LATEST}"
+          CURRENT_VER=$(grep '^pkgver=' PKGBUILD | cut -d= -f2)
+          echo "new_ver=${NEW_VER}" >> "$GITHUB_OUTPUT"
+          echo "current_ver=${CURRENT_VER}" >> "$GITHUB_OUTPUT"
+          if [ "$NEW_VER" != "$CURRENT_VER" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update pkgver in PKGBUILD
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          sed -i "s/^pkgver=.*/pkgver=${{ steps.check.outputs.new_ver }}/" PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+
+      - name: Publish to AUR
+        if: steps.check.outputs.changed == 'true'
+        uses: KSXGitHub/github-actions-deploy-aur@v3.0.1
+        with:
+          pkgname: xhisper-git
+          pkgbuild: ./PKGBUILD
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: "Update to ${{ steps.check.outputs.new_ver }}"
+          force_push: true
